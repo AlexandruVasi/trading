@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Live Prices — Tastytrade (Last)</title>
+<style>
+  :root{
+    --bg:#ffffff; --fg:#111; --muted:#6b7280; --card:#f5f6f8; --border:#e5e7eb;
+    --up:#10b981; --down:#ef4444; --accent:#2563eb; --chip:#e0e7ff;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#0b0d12; --fg:#e5e7eb; --muted:#9aa3af; --card:#151923; --border:#232834;
+      --chip:#1f2a44;
+    }
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; background:var(--bg); color:var(--fg); font:500 15px/1.4 system-ui,Segoe UI,Arial;
+    display:flex; align-items:flex-start; justify-content:center; padding:32px 16px;
+  }
+  .wrap{width:min(900px,100%);}
+  .head{
+    display:flex; gap:12px; align-items:center; justify-content:space-between; margin-bottom:14px;
+  }
+  .title{
+    font-weight:700; font-size:22px; letter-spacing:.2px; display:flex; gap:10px; align-items:center;
+  }
+  .chip{
+    font:600 12px/1 system-ui,Segoe UI,Arial; color:var(--accent);
+    background:var(--chip); padding:6px 8px; border-radius:999px;
+    display:inline-flex; align-items:center; gap:6px;
+  }
+  .status{display:flex; gap:10px; align-items:center; color:var(--muted); font-weight:600}
+  .dot{width:8px; height:8px; border-radius:50%;}
+  .dot.gray{background:#9aa3af} .dot.green{background:var(--up)} .dot.red{background:var(--down)}
+  .lastupd{font-variant-numeric:tabular-nums; letter-spacing:.3px}
+  .card{
+    background:var(--card); border:1px solid var(--border); border-radius:14px; overflow:hidden;
+    box-shadow:0 10px 24px rgba(0,0,0,.06);
+  }
+  table{width:100%; border-collapse:collapse}
+  thead th{
+    text-align:left; font-size:12px; color:var(--muted); letter-spacing:.08em; text-transform:uppercase;
+    background:linear-gradient(0deg,transparent,rgba(255,255,255,.04));
+    border-bottom:1px solid var(--border); padding:12px 14px;
+  }
+  tbody td{padding:14px; border-bottom:1px solid var(--border)}
+  tbody tr:last-child td{border-bottom:0}
+  .sym{font-weight:700; letter-spacing:.2px}
+  .px{
+    font-variant-numeric:tabular-nums; font-feature-settings:"tnum" 1, "ss01" 1; font-weight:700;
+    min-width:100px; text-align:right;
+  }
+  .dir{
+    width:12px; height:12px; margin-left:6px; vertical-align:-1px; opacity:.9;
+  }
+  .up{color:var(--up)} .down{color:var(--down)}
+  /* highlight pe schimbare */
+  .flash-up{animation:flashUp .6s}
+  .flash-down{animation:flashDown .6s}
+  @keyframes flashUp{from{background:rgba(16,185,129,.15)} to{background:transparent}}
+  @keyframes flashDown{from{background:rgba(239,68,68,.15)} to{background:transparent}}
+  /* responsive */
+  @media (max-width:640px){
+    .px{min-width:auto}
+    .title{font-size:18px}
+  }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="head">
+      <div class="title">
+        Live — 10 acțiuni <span class="chip">Last (Trade/ETH)</span>
+      </div>
+      <div class="status">
+        <span id="wsDot" class="dot gray"></span><span id="wsText">Connecting…</span>
+        <span class="lastupd" id="lastUpd"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <table>
+        <thead><tr><th>Symbol</th><th style="text-align:right">Price</th></tr></thead>
+        <tbody id="tb"></tbody>
+      </table>
+    </div>
+  </div>
+
+<script>
+const TICKERS = ['NVDA','MSFT','AAPL','GOOG','AMZN','META','AVGO','TSM','JPM','TSLA'];
+const rows = {}, prev = {};
+const tb = document.getElementById('tb');
+const wsDot = document.getElementById('wsDot');
+const wsText = document.getElementById('wsText');
+const lastUpd = document.getElementById('lastUpd');
+
+// inițializare tabel
+for (const s of TICKERS) {
+  const tr = document.createElement('tr');
+  tr.innerHTML = `
+    <td class="sym">${s}</td>
+    <td class="px" id="p-${s}">—</td>
+  `;
+  tb.appendChild(tr);
+  rows[s] = document.getElementById(`p-${s}`);
+}
+
+// util: formatare HH:MM:SS
+const tf = n => String(n).padStart(2,'0');
+function stamp(){
+  const d = new Date();
+  return `${tf(d.getHours())}:${tf(d.getMinutes())}:${tf(d.getSeconds())}`;
+}
+
+// WebSocket local
+const ws = new WebSocket(`ws://${location.host}`);
+ws.onopen = () => { wsDot.className='dot green'; wsText.textContent='Live'; };
+ws.onclose = () => { wsDot.className='dot red'; wsText.textContent='Disconnected'; };
+ws.onerror = () => { wsDot.className='dot red'; wsText.textContent='Error'; };
+
+ws.onmessage = (e) => {
+  const {symbol, price} = JSON.parse(e.data); // price = "xx.xx"
+  const sym = symbol;
+  const el = rows[sym];
+  if (!el) return;
+
+  const pNum = Number(price);
+  const last = prev[sym];
+
+  // mereu actualizăm textul cu două zecimale
+  el.textContent = price;
+
+  // schimbăm culoarea DOAR când se schimbă prețul (persistență pe egal)
+  if (last != null) {
+    if (pNum > last) {
+      el.classList.remove('down'); el.classList.add('up','flash-up');
+      setTimeout(()=>el.classList.remove('flash-up'), 650);
+    } else if (pNum < last) {
+      el.classList.remove('up'); el.classList.add('down','flash-down');
+      setTimeout(()=>el.classList.remove('flash-down'), 650);
+    }
+  }
+  prev[sym] = pNum;
+  lastUpd.textContent = `updated ${stamp()}`;
+};
+</script>
+</body>
+</html>
